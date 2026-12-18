@@ -1,5 +1,6 @@
 import http from 'node:http';
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { agentConfigured, researchAgent } from './agent.mjs';
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -212,16 +213,22 @@ async function cycle() {
   } finally { busy = false; }
 }
 
-function update(body) {
-  const result = { ...state.settings };
+function validateSettings(body) {
+  const result = {};
   for (const [field, min, max] of [['exposure',0,100],['cap',0,100],['slots',1,6],['lookback',5,60]]) {
     if (!Number.isInteger(body[field]) || body[field] < min || body[field] > max) throw new Error('Invalid ' + field);
     result[field] = body[field];
   }
   if (!['momentum', 'reversion'].includes(body.strategy) || typeof body.trendFilter !== 'boolean' || typeof body.enabled !== 'boolean') throw new Error('Invalid strategy settings');
   Object.assign(result, { strategy: body.strategy, trendFilter: body.trendFilter, enabled: body.enabled });
-  const changed = Object.keys(result).some(field => result[field] !== state.settings[field]);
-  if (changed) commit({ ...state, settings: result, pending: null });
+  return result;
+}
+
+function update(body) {
+  const settings = validateSettings(body);
+  if (Object.keys(settings).some(field => settings[field] !== state.settings[field])) {
+    commit({ ...state, settings, pending: null });
+  }
 }
 
 function accountValue(account) {
@@ -257,6 +264,8 @@ function send(res, status, content, type = 'application/json') {
 }
 
 let nextCheck = new Date(Date.now() + pollMs).toISOString();
+let agentRunning = false;
+let agentProposal;
 const server = http.createServer(async (req, res) => {
   const localHosts = ['127.0.0.1:' + port, 'localhost:' + port];
   if (req.method === 'GET' && req.url === '/healthz') return send(res, 200, { ok: true });
@@ -299,7 +308,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && req.url === '/') return send(res, 200, readFileSync(new URL('./index.html', import.meta.url)), 'text/html; charset=utf-8');
     if (req.method === 'GET' && req.url === '/api/state') {
       const equity = accountValue(state);
-      return send(res, 200, { ...state, equity, portfolioReturn: equity / (state.units ?? startingCash) - 1, busy, demo, configured: Boolean(key), nextCheck, startingCash });
+      return send(res, 200, { ...state, equity, portfolioReturn: equity / (state.units ?? startingCash) - 1, busy, demo, configured: Boolean(key), agentConfigured, nextCheck, startingCash });
     }
     if (req.method === 'GET' && req.url.startsWith('/api/history?')) {
       const symbol = new URL(req.url, 'http://localhost').searchParams.get('symbol')?.trim().toUpperCase();
@@ -317,14 +326,46 @@ const server = http.createServer(async (req, res) => {
         const ok = await cycle();
         return send(res, ok ? 200 : 503, { ok, error: state.error });
       }
-      if (req.url === '/api/settings' || req.url === '/api/cash') {
+      if (['/api/settings','/api/cash','/api/agent','/api/agent/apply'].includes(req.url)) {
         let raw = '';
         for await (const chunk of req) {
           raw += chunk;
-          if (raw.length > 4096) return send(res, 413, { error: 'Settings are too large.' });
+          if (raw.length > (req.url === '/api/agent' ? 30000 : 4096)) return send(res, 413, { error: 'Request is too large.' });
         }
         if (busy) return send(res, 409, { error: 'A market-data refresh is running.' });
         const body = JSON.parse(raw);
+        if (req.url === '/api/agent') {
+          if (agentRunning) return send(res, 409, { error: 'The research agent is already working.' });
+          if (!agentConfigured) return send(res, 503, { error: 'Add OPENAI_API_KEY in Render to enable the research agent.' });
+          const { messages } = body;
+          if (!Array.isArray(messages) || !messages.length || messages.length > 9 || messages.at(-1)?.role !== 'user' ||
+              messages.some(message => !['user','assistant'].includes(message?.role) || typeof message.content !== 'string' || !message.content.trim() || message.content.length > 3000)) {
+            return send(res, 400, { error: 'Enter a question of up to 3,000 characters.' });
+          }
+          const snapshot = structuredClone({ settings: state.settings, research: state.research, pending: state.pending, demo });
+          agentRunning = true;
+          agentProposal = null;
+          try {
+            const reply = await researchAgent(messages.map(({ role, content }) => ({ role, content })), snapshot, validateSettings);
+            if (reply.proposal) {
+              const id = randomUUID();
+              agentProposal = { ...reply.proposal, id, base: snapshot.settings, expires: Date.now() + 15 * 60000 };
+              reply.proposal = { id, changes: reply.proposal.changes, reason: reply.proposal.reason };
+            }
+            return send(res, 200, reply);
+          } catch (error) {
+            return send(res, 502, { error: error.message });
+          } finally { agentRunning = false; }
+        }
+        if (req.url === '/api/agent/apply') {
+          if (!agentProposal || body.id !== agentProposal.id || Date.now() >= agentProposal.expires ||
+              Object.entries(agentProposal.base).some(([field, value]) => state.settings[field] !== value)) {
+            return send(res, 409, { error: 'This proposal expired or the settings changed. Ask for a fresh proposal.' });
+          }
+          update(agentProposal.settings);
+          agentProposal = null;
+          return send(res, 200, { ok: true, settings: state.settings });
+        }
         if (req.url === '/api/cash') {
           const error = changeCash(body);
           if (error) return send(res, 400, { error });

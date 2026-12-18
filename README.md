@@ -1,5 +1,15 @@
 # Market Lab
 
+## OpenAI research agent
+
+In the OpenAI API Platform, create or select a project, enable API billing, and create a project API key. Set `OPENAI_API_KEY` in the Market Lab Render service's Environment tab and redeploy. Optionally set `OPENAI_MODEL` to a Responses API model with web search and function calling enabled for your project. The default is `gpt-6.1-terra`. Keep the key on Render. Search and model calls are billed to your API project.
+
+The dashboard calls the Responses API directly. The system instructions are in `agent-instructions.md`. You can reuse them in an API Platform agent if you later move to a saved agent. A saved Agent ID is not used by this integration.
+
+The implementation uses OpenAI's built-in `web_search` tool and one local function tool, `propose_strategy_settings`. The server supplies the current strategy settings and latest research snapshot. The proposal function accepts nullable values for strategy, exposure, cap, slots, lookback, trendFilter and enabled, plus a reason. A user approves the proposal on the dashboard. The server validates the settings, rejects stale proposals, and applies changes through the normal settings path. The agent runs on demand and never starts orders itself. The last few chat turns are kept in the open dashboard tab and sent with follow-up requests.
+
+If integrating an external agent through MCP later, expose a read-only `get_strategy_snapshot` tool and a `propose_strategy_settings` tool that returns a proposal for dashboard approval. Keep the actual settings write on the authenticated Market Lab backend. Use OpenAI's built-in web search for news and filings. This release uses in-process tools and requires no MCP endpoint or separate agent deployment.
+
 Commit the deployment files together, including `login.html`, `app.webmanifest`, `install.js`, `sw.js`, and both robot PNGs. After deployment, open your Render HTTPS address in Chrome for Android and select **Install Market Lab**. Open it from the blue robot icon. Hosted sign-in uses the existing `MARKET_LAB_PASSWORD`. The installed dashboard connects to Render and needs an internet connection.
 
 Market Lab is a local paper-trading dashboard. It starts with $10,000 in simulated cash and covers SPY, QQQ, DIA, IWM, XLV, and XLP. It uses Node.js 22 or newer and has no package installation step.

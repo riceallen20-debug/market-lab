@@ -11,6 +11,8 @@ header h1{font-size:40px;letter-spacing:-.05em;margin:0}
 header p{color:var(--muted);margin:8px 0 0}
 main{max-width:1250px;margin:auto;padding:24px}
 h2{margin:0 0 16px;font-size:20px}
+h1,h2{font-family:Georgia,'Times New Roman',serif;font-weight:500}
+header h1{letter-spacing:-.025em}
 small,#status,form p,.detail{color:var(--muted)}
 #status{min-height:22px}
 #message{color:#ffba91}
@@ -41,6 +43,12 @@ svg{display:block;width:100%;height:auto}
 .benchmark{color:var(--benchmark)}
 .section-header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
 .section-header h2{margin:0}
+#agentLog{display:grid;gap:10px;max-height:420px;overflow:auto}
+#agentLog article,#agentProposal{padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+#agentLog p{white-space:pre-wrap;overflow-wrap:anywhere;margin:.45em 0}
+#agentLog a{color:var(--blue)}
+#agentQuestion{display:block;width:100%;margin:6px 0 10px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:inherit;font:inherit;resize:vertical}
+#agentForm,#agentProposal{margin-top:12px}
 .toolbar{display:flex;flex-wrap:wrap;gap:10px}
 .download{display:inline-flex;align-items:center;border:1px solid #31517a;border-radius:7px;padding:10px 13px;font-weight:650;text-decoration:none}
 .download:hover{filter:brightness(1.2)}
@@ -95,6 +103,23 @@ svg{display:block;width:100%;height:auto}
 </section>
 </aside>
 <div class="stack">
+<section class="panel">
+<h2>Research agent</h2>
+<p class="detail">Ask about the algorithm, request a market review, or propose a change to your paper-trading settings.</p>
+<div id="agentLog" role="log" aria-live="polite"></div>
+<div id="agentProposal" hidden>
+<strong>Proposed settings</strong><p id="proposalReason"></p><ul id="proposalChanges"></ul>
+<p class="detail">Applying changes cancels the queued rebalance. The new settings take effect when the bot observes the next completed session.</p>
+<button id="agentApply" type="button">Apply to paper strategy</button>
+</div>
+<form id="agentForm">
+<label for="agentQuestion">Message</label>
+<textarea id="agentQuestion" rows="2" maxlength="3000" required placeholder="How might recent economic releases affect the current strategy?"></textarea>
+<button id="agentSend">Send</button>
+<button id="agentReview" class="secondary" type="button">Review current market</button>
+</form>
+<p id="agentStatus" class="detail" role="status"></p>
+</section>
 <section class="panel"><h2>Performance</h2><div id="chart"></div><p id="chartNote"><small>Waiting for price history.</small></p></section>
 <section class="panel"><h2>Stock price history</h2>
 <form class="history-controls" id="historyForm">
@@ -282,6 +307,9 @@ async function render() {
   if (response.status === 401) { location.replace('/'); return; }
   if (!response.ok) throw Error('Dashboard server is unavailable.');
   const s = await response.json();
+  if (!s.agentConfigured && !agentConfigured) $('agentStatus').textContent = 'Add OPENAI_API_KEY on Render to enable the research agent.';
+  agentConfigured = s.agentConfigured;
+  $('agentSend').disabled = $('agentReview').disabled = !agentConfigured || agentBusy;
   if (!loaded) {
     for (const [k,v] of Object.entries(s.settings)) {
       const input = form.elements[k];
@@ -309,6 +337,87 @@ async function render() {
   plot(s.history.slice(-250), s.startingCash);
   setButtons(s.busy || sending);
 }
+let agentConfigured = false;
+let agentBusy = false;
+let proposalId;
+const conversation = [];
+const settingLabels = { strategy:'Signal', exposure:'Max allocation (%)', cap:'Per ETF cap (%)', slots:'Max positions', lookback:'Momentum days', trendFilter:'SPY trend filter', enabled:'Simulated trading' };
+function chatLine(label, message, sources = []) {
+  const line = document.createElement('article');
+  const heading = document.createElement('strong');
+  const text = document.createElement('p');
+  heading.textContent = label;
+  text.textContent = message;
+  line.append(heading,text);
+  for (const source of sources) {
+    if (!/^https?:\/\//i.test(source.url)) continue;
+    const link = document.createElement('a');
+    link.href = source.url;
+    link.textContent = source.title;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    line.append(link,document.createElement('br'));
+  }
+  $('agentLog').append(line);
+  $('agentLog').scrollTop = $('agentLog').scrollHeight;
+}
+async function agentPost(path, body) {
+  const response = await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const result = await response.json();
+  if (!response.ok) throw Error(result.error || 'The agent request failed.');
+  return result;
+}
+async function askAgent(question) {
+  if (!agentConfigured || agentBusy || !question.trim()) return;
+  agentBusy = true;
+  $('agentSend').disabled = $('agentReview').disabled = true;
+  $('agentProposal').hidden = true;
+  proposalId = undefined;
+  $('agentStatus').textContent = 'Research agent is working…';
+  chatLine('You',question);
+  const message = { role:'user', content:question };
+  try {
+    const reply = await agentPost('/api/agent',{messages:[...conversation.slice(-8),message]});
+    conversation.push(message,{role:'assistant',content:reply.text.slice(0,3000)});
+    if (conversation.length > 8) conversation.splice(0,conversation.length-8);
+    chatLine('Market Lab',reply.text,reply.sources);
+    $('agentStatus').textContent = reply.usedSearch ? 'Web research completed.' : '';
+    if (reply.proposal) {
+      proposalId = reply.proposal.id;
+      $('proposalReason').textContent = reply.proposal.reason;
+      $('proposalChanges').replaceChildren(...Object.entries(reply.proposal.changes).map(([field,value])=>{
+        const item = document.createElement('li');
+        item.textContent = settingLabels[field] + ' → ' + (typeof value === 'boolean' ? (value ? 'On' : 'Off') : value);
+        return item;
+      }));
+      $('agentProposal').hidden = false;
+    }
+  } catch(error) { $('agentStatus').textContent = error.message; }
+  finally { agentBusy = false; $('agentSend').disabled = $('agentReview').disabled = !agentConfigured; }
+}
+$('agentForm').addEventListener('submit',event=>{
+  event.preventDefault();
+  if (agentBusy || !agentConfigured) return;
+  const input = $('agentQuestion');
+  const question = input.value.trim();
+  if (question) { input.value = ''; void askAgent(question); }
+});
+$('agentReview').onclick = () => askAgent('Search current market news and recent primary economic sources. Explain how they affect the existing paper strategy and propose specific settings only if the evidence supports a change.');
+$('agentApply').onclick = async () => {
+  const button = $('agentApply');
+  button.disabled = true;
+  try {
+    const result = await agentPost('/api/agent/apply',{id:proposalId});
+    for (const [field,value] of Object.entries(result.settings)) {
+      const input = form.elements[field];
+      if (input.type === 'checkbox') input.checked = value; else input.value = value;
+    }
+    $('agentProposal').hidden = true;
+    $('agentStatus').textContent = 'Paper strategy updated.';
+    await render();
+  } catch(error) { $('agentStatus').textContent = error.message; }
+  finally { button.disabled = false; }
+};
 function setButtons(disabled) {
   for (const id of ['refresh','save','cashSubmit']) $(id).disabled = disabled;
 }
