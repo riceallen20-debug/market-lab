@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Market Lab · Paper Trading</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f4f0;color:#172820;font:15px system-ui,sans-serif}header{background:#122920;color:#effaf1;padding:34px max(5vw,20px)}header h1{font-size:40px;letter-spacing:-.06em;margin:0}header p{color:#c2d9cb;margin:8px 0 0}main{max-width:1250px;margin:auto;padding:24px}h2{margin:0 0 16px;font-size:20px}small,#status{color:#455750}#status{min-height:22px}#message{color:#8d311e}.grid{display:grid;grid-template-columns:minmax(250px,310px) minmax(0,1fr);gap:18px}.panel,.metric{background:#fff;border:1px solid #dde5df;border-radius:14px;padding:19px}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:15px 0}.metric strong{display:block;font-size:24px;margin-top:7px}.stack{display:grid;gap:15px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;font-weight:600}label small{font-weight:400}select,input[type=number]{display:block;width:100%;margin:5px 0 12px;padding:8px;border:1px solid #aebdb4;border-radius:6px;font:inherit;background:white}.check{margin:10px 0}button{border:0;border-radius:7px;padding:10px 13px;background:#176844;color:white;font:inherit;font-weight:650;cursor:pointer}button:disabled{opacity:.55;cursor:wait}.secondary{background:#e2eee6;color:#214835}form p{font-size:13px;color:#455750}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap}td,th{padding:10px;border-bottom:1px solid #e5ebe6}td:first-child,th:first-child{text-align:left}th{font-size:12px;color:#455750}svg{display:block;width:100%;height:auto}#chartNote{margin-bottom:0}.legend{color:#176844}.benchmark{color:#536ab1}@media(max-width:760px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:1fr 1fr}}
+</style>
+<header><h1>Market Lab</h1><p id="mode">Paper trading · US equity ETFs</p></header>
+<main>
+<button class="secondary" id="refresh">Check market data</button>
+<p id="status" aria-live="polite"></p><p id="message" role="status"></p>
+<div class="metrics">
+<div class="metric">Portfolio value<strong id="equity">—</strong></div><div class="metric">Cash<strong id="cash">—</strong></div>
+<div class="metric">Portfolio return<strong id="return">—</strong></div><div class="metric">SPY price return<strong id="spy">—</strong></div>
+</div>
+<div class="grid">
+<aside>
+<section class="panel">
+<h2>Strategy controls</h2>
+<form id="settings">
+<label>Signal<select name="strategy"><option value="momentum">Momentum</option><option value="reversion">Mean reversion</option></select></label>
+<div class="fields">
+<label>Max allocation %<input required name="exposure" type="number" min="0" max="100"></label>
+<label>Per ETF cap %<input required name="cap" type="number" min="0" max="100"></label>
+<label>Max positions<input required name="slots" type="number" min="1" max="6"></label>
+<label>Momentum days<input required name="lookback" type="number" min="5" max="60"></label>
+</div>
+<label class="check"><input name="trendFilter" type="checkbox"> Use SPY 50-day trend filter</label>
+<label class="check"><input name="enabled" type="checkbox"> Enable simulated trading</label>
+<button id="save">Save controls</button>
+<p>Saving changed controls cancels the queued rebalance. New settings take effect on the next new completed session. Pausing leaves existing positions invested.</p>
+</form>
+</section>
+<section class="panel">
+<h2>Simulated cash</h2>
+<form id="funding">
+<label>Action<select name="direction"><option value="deposit">Deposit</option><option value="withdraw">Withdraw</option></select></label>
+<label>Amount in USD<input name="amount" type="number" min="0.01" max="1000000" step="0.01" required></label>
+<button id="cashSubmit">Apply cash change</button>
+<p>Withdrawals use available cash without selling holdings.</p>
+</form>
+</section>
+</aside>
+<div class="stack">
+<section class="panel"><h2>Performance</h2><div id="chart"></div><p id="chartNote"><small>Waiting for price history.</small></p></section>
+<section class="panel"><h2>Market research</h2><p id="research"></p><div class="scroll"><table><thead><tr><th>ETF</th><th>Close</th><th>Momentum</th><th>vs. 50-day avg.</th><th>Target weight</th></tr></thead><tbody id="signals"></tbody></table></div></section>
+<section class="panel"><h2>Positions</h2><div class="scroll"><table><thead><tr><th>ETF</th><th>Shares</th><th>Market value</th></tr></thead><tbody id="positions"></tbody></table></div></section>
+<section class="panel"><h2>Recent simulated fills</h2><div class="scroll"><table><thead><tr><th>Session</th><th>ETF</th><th>Shares</th><th>Fill price</th><th>Cost</th></tr></thead><tbody id="trades"></tbody></table></div></section>
+</div></div></main>
+<script>
+const $ = id => document.getElementById(id);
+const form = $('settings');
+const money = x => Number(x).toLocaleString('en-US', { style:'currency',currency:'USD' });
+const pct = x => (100*x).toFixed(2) + '%';
+let loaded = false;
+let sending = false;
+function rows(id, values, columns, empty) {
+  const body = $(id);
+  body.replaceChildren();
+  for (const row of values.length ? values : [[empty]]) {
+    const tr = body.insertRow();
+    for (const value of row) tr.insertCell().textContent = value;
+    if (!values.length) tr.cells[0].colSpan = columns;
+  }
+}
+function plot(h) {
+  $('chart').replaceChildren();
+  $('chartNote').textContent = 'The chart appears after two completed sessions.';
+  if (h.length < 2) return;
+  const value = x => x.nav ?? x.equity / 10000;
+  const e = h.map(x => value(x)/value(h[0])), b = h.map(x => x.spy/h[0].spy);
+  const lo = Math.min(...e,...b) - .001, hi = Math.max(...e,...b) + .001;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns,'svg');
+  svg.setAttribute('viewBox','0 0 600 170');
+  svg.setAttribute('role','img');
+  svg.setAttribute('aria-label','Portfolio value and SPY price performance rebased to the first session');
+  for (const [series,color] of [[e,'#176844'],[b,'#536ab1']]) {
+    const line = document.createElementNS(ns,'polyline');
+    line.setAttribute('points',series.map((v,i) => [10 + i*580/(series.length-1), 155 - 140*(v-lo)/(hi-lo)].join(',')).join(' '));
+    line.setAttribute('fill','none');
+    line.setAttribute('stroke',color);
+    line.setAttribute('stroke-width','3');
+    svg.append(line);
+  }
+  $('chart').append(svg);
+  $('chartNote').innerHTML = '<small><span class="legend">● Portfolio</span> &nbsp; <span class="benchmark">● SPY</span> · Both series start at the same value.</small>';
+}
+async function render() {
+  const response = await fetch('/api/state');
+  if (!response.ok) throw Error('Dashboard server is unavailable.');
+  const s = await response.json();
+  if (!loaded) {
+    for (const [k,v] of Object.entries(s.settings)) {
+      const input = form.elements[k];
+      if (input.type === 'checkbox') input.checked = v; else input.value = v;
+    }
+    loaded = true;
+  }
+  $('mode').textContent = s.demo ? 'Demo mode · Synthetic prices · Separate account' : 'Paper trading · US equity ETFs · Twelve Data';
+  $('status').textContent = s.busy ? 'Checking prices…' : !s.configured && !s.demo ? 'Market-data key required. See the setup guide.' : 'Last check ' + (s.lastCheck ? new Date(s.lastCheck).toLocaleString() : 'pending') + ' · Next automatic check ' + new Date(s.nextCheck).toLocaleString();
+  if (!sending) $('message').textContent = s.error || '';
+  const last = s.history.at(-1);
+  $('equity').textContent = money(s.equity);
+  $('cash').textContent = money(s.cash);
+  $('return').textContent = pct(s.portfolioReturn);
+  $('spy').textContent = last ? pct(last.spy/s.history[0].spy-1) : '—';
+  const r = s.research;
+  $('research').textContent = r ? r.date + ' · ' + r.breadth + ' of 6 ETFs at or above their 50-day average · ' + (r.allowed ? 'Trend rule permits exposure' : 'Trend rule targets cash') + ' · ' + (s.pending ? 'Rebalance queued' : 'No rebalance queued') : 'Waiting for a completed market session.';
+  rows('signals',r?.scores.map(x => [x.symbol,money(x.close),pct(x.momentum),pct(x.deviation),s.pending ? pct(s.pending.target[x.symbol] || 0) : '—']) || [],5,'No signals yet.');
+  rows('positions',Object.entries(s.holdings).filter(([,q])=>q>0).map(([symbol,q])=>[symbol,q,money(q*r.scores.find(x=>x.symbol===symbol).close)]),3,'Cash only.');
+  rows('trades',s.trades.slice(-20).reverse().map(x=>[x.date,x.symbol,x.shares,money(x.price),money(x.cost)]),5,'No fills yet.');
+  plot(s.history.slice(-250));
+  setButtons(s.busy || sending);
+}
+function setButtons(disabled) {
+  for (const id of ['refresh','save','cashSubmit']) $(id).disabled = disabled;
+}
+async function post(path, body, message) {
+  if (sending) return false;
+  sending = true;
+  setButtons(true);
+  $('message').textContent = 'Working…';
+  try {
+    const response = await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || 'The request failed.');
+    await render();
+    $('message').textContent = message;
+    return true;
+  } catch(error) { $('message').textContent = error.message; return false; }
+  finally { sending = false; setButtons(false); }
+}
+form.addEventListener('submit',event=>{
+  event.preventDefault();
+  const {strategy,exposure,cap,slots,lookback,trendFilter,enabled}=form.elements;
+  post('/api/settings',{strategy:strategy.value,exposure:+exposure.value,cap:+cap.value,slots:+slots.value,lookback:+lookback.value,trendFilter:trendFilter.checked,enabled:enabled.checked},'Controls saved.');
+});
+$('refresh').onclick=()=>post('/api/run',{},'Market check complete.');
+$('funding').addEventListener('submit',async event=>{
+  event.preventDefault();
+  const {direction,amount} = event.currentTarget.elements;
+  if (await post('/api/cash',{direction:direction.value,amount:+amount.value},'Simulated cash updated.')) amount.value = '';
+});
+function refresh(){render().catch(error=>{$('message').textContent=error.message;});}
+refresh();
+setInterval(()=>{if(!sending)refresh();},15000);
+</script></html>
