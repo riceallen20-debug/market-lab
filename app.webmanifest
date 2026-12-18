@@ -1,0 +1,25 @@
+{
+  "id": "/",
+  "name": "Market Lab",
+  "short_name": "Market Lab",
+  "description": "Market Lab paper-trading dashboard",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#080b11",
+  "theme_color": "#103c76",
+  "icons": [
+    {
+      "src": "/robot-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/robot-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

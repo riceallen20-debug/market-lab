@@ -1,5 +1,5 @@
 import http from 'node:http';
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { readFileSync, writeFileSync, renameSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -18,6 +18,22 @@ if (hosted && (!password || password.length < 16 || hostedUrl.protocol !== 'http
 }
 const digest = value => createHash('sha256').update(value).digest();
 const auth = hosted ? digest('Basic ' + Buffer.from('marketlab:' + password).toString('base64')) : null;
+const sessionSeconds = 7 * 86400;
+const signSession = expiry => createHmac('sha256', password).update('marketlab-session:' + expiry).digest('hex');
+function hasSession(req) {
+  const value = (req.headers.cookie || '').match(/(?:^|;\s*)__Host-marketlab=(\d+)\.([0-9a-f]{64})(?:;|$)/);
+  return Boolean(value && Number(value[1]) > Math.floor(Date.now() / 1000) &&
+    timingSafeEqual(Buffer.from(value[2], 'hex'), Buffer.from(signSession(value[1]), 'hex')));
+}
+const appAssets = new Map([
+  ['/app.webmanifest', 'application/manifest+json'],
+  ['/install.js', 'text/javascript; charset=utf-8'],
+  ['/sw.js', 'text/javascript; charset=utf-8'],
+  ['/robot-192.png', 'image/png'],
+  ['/robot-512.png', 'image/png']
+]);
+const loginPage = () => readFileSync(new URL('./login.html', import.meta.url), 'utf8');
+let loginFailures = [];
 const startingCash = 10000;
 const fee = 0.001;
 const pollMs = 4 * 60 * 60 * 1000;
@@ -244,25 +260,43 @@ let nextCheck = new Date(Date.now() + pollMs).toISOString();
 const server = http.createServer(async (req, res) => {
   const localHosts = ['127.0.0.1:' + port, 'localhost:' + port];
   if (req.method === 'GET' && req.url === '/healthz') return send(res, 200, { ok: true });
-  if (hosted && !timingSafeEqual(auth, digest(req.headers.authorization || ''))) {
-    res.setHeader('WWW-Authenticate', 'Basic realm="Market Lab"');
-    return send(res, 401, { error: 'Dashboard sign-in required.' });
-  }
   if (!hosted && !localHosts.includes(req.headers.host)) return send(res, 403, { error: 'Open the dashboard on localhost.' });
   try {
-    if (req.method === 'GET' && req.url === '/') return send(res, 200, readFileSync(new URL('./index.html', import.meta.url)), 'text/html; charset=utf-8');
-    if (req.method === 'GET' && req.url === '/downloads/Market_Lab.apk') {
-      let apk;
-      try {
-        apk = readFileSync(new URL('./Market_Lab.apk', import.meta.url));
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-        return send(res, 404, { error: 'The Android installer is missing from this deployment.' });
-      }
-      res.setHeader('Content-Disposition', 'attachment; filename="Market_Lab.apk"');
-      res.setHeader('Content-Length', apk.length);
-      return send(res, 200, apk, 'application/vnd.android.package-archive');
+    if (req.method === 'GET' && appAssets.has(req.url)) {
+      return send(res, 200, readFileSync(new URL('.' + req.url, import.meta.url)), appAssets.get(req.url));
     }
+    if (hosted && req.method === 'POST' && req.url === '/login') {
+      const mediaType = req.headers['content-type']?.split(';')[0].trim();
+      if (req.headers.origin !== hostedUrl.origin || mediaType !== 'application/x-www-form-urlencoded') {
+        return send(res, 403, { error: 'Open the Market Lab sign-in page.' });
+      }
+      loginFailures = loginFailures.filter(time => time > Date.now() - 60000);
+      if (loginFailures.length >= 10) return send(res, 429, loginPage().replace('<!--feedback-->', 'Too many attempts. Wait one minute and try again.'), 'text/html; charset=utf-8');
+      let raw = '';
+      for await (const chunk of req) {
+        raw += chunk;
+        if (raw.length > 4096) return send(res, 413, { error: 'Sign-in request is too large.' });
+      }
+      const supplied = new URLSearchParams(raw).get('password') || '';
+      if (!timingSafeEqual(digest(password), digest(supplied))) {
+        loginFailures.push(Date.now());
+        return send(res, 401, loginPage().replace('<!--feedback-->', 'Incorrect password. Try again.'), 'text/html; charset=utf-8');
+      }
+      loginFailures = [];
+      const expiry = Math.floor(Date.now() / 1000) + sessionSeconds;
+      res.setHeader('Set-Cookie', '__Host-marketlab=' + expiry + '.' + signSession(expiry) + '; Path=/; Max-Age=' + sessionSeconds + '; Secure; HttpOnly; SameSite=Strict');
+      res.writeHead(303, { Location: '/', 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    if (hosted && !hasSession(req) && !timingSafeEqual(auth, digest(req.headers.authorization || ''))) {
+      if (req.method === 'GET' && (req.url === '/' || req.url === '/login')) return send(res, 200, loginPage(), 'text/html; charset=utf-8');
+      return send(res, 401, { error: 'Dashboard sign-in required.' });
+    }
+    if (req.method === 'GET' && req.url === '/login') {
+      res.writeHead(303, { Location: '/', 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    if (req.method === 'GET' && req.url === '/') return send(res, 200, readFileSync(new URL('./index.html', import.meta.url)), 'text/html; charset=utf-8');
     if (req.method === 'GET' && req.url === '/api/state') {
       const equity = accountValue(state);
       return send(res, 200, { ...state, equity, portfolioReturn: equity / (state.units ?? startingCash) - 1, busy, demo, configured: Boolean(key), nextCheck, startingCash });

@@ -1,6 +1,6 @@
 # Market Lab
 
-The dashboard includes a **Download Android app** button. Deploy `Market_Lab.apk` next to `server.mjs` and `index.html` so the button can serve the installer. The Android app opens your hosted dashboard in the phone's browser.
+Commit the deployment files together, including `login.html`, `app.webmanifest`, `install.js`, `sw.js`, and both robot PNGs. After deployment, open your Render HTTPS address in Chrome for Android and select **Install Market Lab**. Open it from the blue robot icon. Hosted sign-in uses the existing `MARKET_LAB_PASSWORD`. The installed dashboard connects to Render and needs an internet connection.
 
 Market Lab is a local paper-trading dashboard. It starts with $10,000 in simulated cash and covers SPY, QQQ, DIA, IWM, XLV, and XLP. It uses Node.js 22 or newer and has no package installation step.
 

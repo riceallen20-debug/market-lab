@@ -1,9 +1,10 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Market Lab · Paper Trading</title>
+<meta name="theme-color" content="#103c76"><link rel="manifest" href="/app.webmanifest"><link rel="icon" href="/robot-192.png" type="image/png"><script src="/install.js" defer></script><title>Market Lab · Paper Trading</title>
 <style>
 :root{color-scheme:dark;--bg:#080b11;--panel:#101722;--line:#284364;--text:#edf4ff;--muted:#a8b9d0;--blue:#50c0ff;--action:#248bff;--benchmark:#b7a7f5}
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif}
 header{background:linear-gradient(120deg,#09101a,#103c76);border-bottom:1px solid var(--line);padding:34px max(5vw,20px)}
 header h1{font-size:40px;letter-spacing:-.05em;margin:0}
@@ -56,9 +57,9 @@ svg{display:block;width:100%;height:auto}
 <main>
 <div class="toolbar">
 <button class="secondary" id="refresh">Check market data</button>
-<button class="secondary download" id="androidDownload" type="button">Download Android app</button>
+<button class="secondary download" id="installApp" type="button">Install Market Lab</button>
 </div>
-<p class="detail" id="downloadStatus" role="status" hidden></p>
+<p class="detail" id="installStatus" role="status" hidden></p>
 <p id="status" aria-live="polite"></p><p id="message" role="status"></p>
 <div class="metrics">
 <div class="metric" title="Largest peak-to-trough decline measured at completed session closes">Max drawdown<strong id="drawdown">-</strong></div>
@@ -116,36 +117,6 @@ const $ = id => document.getElementById(id);
 const form = $('settings');
 const money = x => Number(x).toLocaleString('en-US', { style:'currency',currency:'USD' });
 const pct = x => (100*x).toFixed(2) + '%';
-$('androidDownload').addEventListener('click', async () => {
-  const button = $('androidDownload');
-  const status = $('downloadStatus');
-  button.disabled = true;
-  status.hidden = false;
-  status.textContent = 'Preparing Android installer…';
-  try {
-    const response = await fetch('/downloads/Market_Lab.apk', { credentials: 'same-origin' });
-    if (response.status === 404) throw Error('Installer missing. Commit Market_Lab.apk beside server.mjs on GitHub and redeploy Render.');
-    if (response.status === 401) throw Error('Refresh the dashboard and sign in again before downloading.');
-    if (!response.ok || response.headers.get('content-type') !== 'application/vnd.android.package-archive') {
-      throw Error('The server did not return an Android installer. Check that Render deployed the latest server.mjs.');
-    }
-    const apk = await response.blob();
-    if (!apk.size) throw Error('The Android installer is empty. Upload the APK again and redeploy.');
-    const url = URL.createObjectURL(apk);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'Market_Lab.apk';
-    document.body.append(link);
-    link.click();
-    link.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 60000);
-    status.textContent = 'Installer sent to your browser. Check Downloads for Market_Lab.apk.';
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
-});
 let loaded = false;
 let sending = false;
 let tradeHistory = [];
@@ -308,6 +279,7 @@ $('historyForm').addEventListener('submit',async event=>{
 });
 async function render() {
   const response = await fetch('/api/state');
+  if (response.status === 401) { location.replace('/'); return; }
   if (!response.ok) throw Error('Dashboard server is unavailable.');
   const s = await response.json();
   if (!loaded) {
