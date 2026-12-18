@@ -2,10 +2,10 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Market Lab · Paper Trading</title>
 <style>
-:root{color-scheme:dark;--bg:#080b11;--panel:#101722;--line:#253548;--text:#edf4ff;--muted:#a8b9d0;--blue:#82b5ff;--action:#245fbd;--benchmark:#b7a7f5}
+:root{color-scheme:dark;--bg:#080b11;--panel:#101722;--line:#284364;--text:#edf4ff;--muted:#a8b9d0;--blue:#50c0ff;--action:#248bff;--benchmark:#b7a7f5}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif}
-header{background:linear-gradient(120deg,#09101a,#112d52);border-bottom:1px solid var(--line);padding:34px max(5vw,20px)}
+header{background:linear-gradient(120deg,#09101a,#103c76);border-bottom:1px solid var(--line);padding:34px max(5vw,20px)}
 header h1{font-size:40px;letter-spacing:-.05em;margin:0}
 header p{color:var(--muted);margin:8px 0 0}
 main{max-width:1250px;margin:auto;padding:24px}
@@ -23,7 +23,7 @@ label{display:block;font-weight:600}
 select,input[type=number]{display:block;width:100%;margin:5px 0 12px;padding:8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--bg);color:inherit}
 input{accent-color:var(--blue)}
 .check{margin:10px 0}
-button{border:1px solid transparent;border-radius:7px;padding:10px 13px;background:var(--action);color:white;font:inherit;font-weight:650;cursor:pointer}
+button{border:1px solid transparent;border-radius:7px;padding:10px 13px;background:var(--action);color:#06101c;font:inherit;font-weight:650;cursor:pointer}
 button:hover:not(:disabled){filter:brightness(1.2)}
 button:disabled{opacity:.55;cursor:default}
 :focus-visible{outline:2px solid var(--blue);outline-offset:3px}
@@ -40,12 +40,24 @@ svg{display:block;width:100%;height:auto}
 .benchmark{color:var(--benchmark)}
 .section-header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
 .section-header h2{margin:0}
+.toolbar{display:flex;flex-wrap:wrap;gap:10px}
+.download{display:inline-flex;align-items:center;border:1px solid #31517a;border-radius:7px;padding:10px 13px;font-weight:650;text-decoration:none}
+.download:hover{filter:brightness(1.2)}
+.history-controls{display:flex;flex-wrap:wrap;align-items:end;gap:12px}
+.history-controls input,.history-controls select{display:block;margin:5px 0 0;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:inherit;font:inherit}
+.history-controls input{width:9rem;text-transform:uppercase}
+#historyChart{margin-top:14px}
+#historyPoint{width:100%}
+#historyReadout{color:var(--blue);font-variant-numeric:tabular-nums}
 @media(max-width:900px){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:16px}}
 </style>
 <header><h1>Market Lab</h1><p id="mode">Paper trading · US equity ETFs</p></header>
 <main>
+<div class="toolbar">
 <button class="secondary" id="refresh">Check market data</button>
+<a class="secondary download" href="/downloads/Market_Lab.apk" download>Download Android app</a>
+</div>
 <p id="status" aria-live="polite"></p><p id="message" role="status"></p>
 <div class="metrics">
 <div class="metric" title="Largest peak-to-trough decline measured at completed session closes">Max drawdown<strong id="drawdown">-</strong></div>
@@ -82,6 +94,16 @@ svg{display:block;width:100%;height:auto}
 </aside>
 <div class="stack">
 <section class="panel"><h2>Performance</h2><div id="chart"></div><p id="chartNote"><small>Waiting for price history.</small></p></section>
+<section class="panel"><h2>Stock price history</h2>
+<form class="history-controls" id="historyForm">
+<label>U.S. ticker<input id="historySymbol" value="SPY" maxlength="15" autocapitalize="characters" spellcheck="false" required></label>
+<label>Range<select id="historyRange"><option value="7">1 week</option><option value="30">1 month</option><option value="90" selected>3 months</option><option value="182">6 months</option><option value="365">1 year</option><option value="730">2 years</option></select></label>
+<button id="historyLoad">Load history</button>
+</form>
+<p class="detail" id="historyStatus" role="status">Enter a ticker such as AAPL, MSFT, or SPY.</p>
+<div id="historyChart"></div>
+<div id="historyInspect" hidden><label for="historyPoint">Inspect daily close</label><input id="historyPoint" type="range" min="0" step="1"><output id="historyReadout" for="historyPoint"></output></div>
+</section>
 <section class="panel"><h2>Queued rebalance</h2><p class="detail" id="queueNote"></p>
 <div class="scroll"><table><thead><tr><th>Asset</th><th>Current weight</th><th>Target weight</th><th>Change</th></tr></thead><tbody id="queue"></tbody></table></div></section>
 <section class="panel"><h2>Market research</h2><p id="research"></p><div class="scroll"><table><thead><tr><th>ETF</th><th>Close</th><th>Momentum</th><th>vs. 50-day avg.</th><th>Target weight</th></tr></thead><tbody id="signals"></tbody></table></div></section>
@@ -167,7 +189,7 @@ function plot(h, startingCash) {
   svg.setAttribute('viewBox','0 0 600 170');
   svg.setAttribute('role','img');
   svg.setAttribute('aria-label','Portfolio value and SPY price performance rebased to the first session');
-  for (const [series,color] of [[e,'#82b5ff'],[b,'#b7a7f5']]) {
+  for (const [series,color] of [[e,'var(--blue)'],[b,'var(--benchmark)']]) {
     const line = document.createElementNS(ns,'polyline');
     line.setAttribute('points',series.map((v,i) => [10 + i*580/(series.length-1), 155 - 140*(v-lo)/(hi-lo)].join(',')).join(' '));
     line.setAttribute('fill','none');
@@ -178,6 +200,81 @@ function plot(h, startingCash) {
   $('chart').append(svg);
   $('chartNote').innerHTML = '<small><span class="legend">● Portfolio</span> &nbsp; <span class="benchmark">● SPY</span> · Both series start at the same value.</small>';
 }
+let stockHistory;
+let visibleBars = [];
+let historyMarker;
+let historyCoordinates;
+function inspectPrice() {
+  const index = Number($('historyPoint').value);
+  const bar = visibleBars[index];
+  if (!bar || !historyMarker) return;
+  const [x,y] = historyCoordinates[index];
+  historyMarker.setAttribute('cx', x);
+  historyMarker.setAttribute('cy', y);
+  $('historyReadout').textContent = bar.date + ' · ' + money(bar.close);
+  $('historyPoint').setAttribute('aria-valuetext', $('historyReadout').textContent);
+}
+function showPriceHistory() {
+  if (!stockHistory) return;
+  const { symbol, bars, demo } = stockHistory;
+  const last = bars.at(-1);
+  const end = Date.parse(last.date);
+  const start = end - Number($('historyRange').value) * 86400000;
+  visibleBars = bars.filter(bar => Date.parse(bar.date) >= start);
+  const first = visibleBars[0];
+  const prices = visibleBars.map(bar => bar.close);
+  const min = Math.min(...prices), max = Math.max(...prices);
+  const pad = Math.max((max-min)*.08, max*.002);
+  const span = end - Date.parse(first.date);
+  historyCoordinates = visibleBars.map(bar => [
+    span ? 72 + 514 * (Date.parse(bar.date) - Date.parse(first.date)) / span : 329,
+    156 - 132 * (bar.close - min + pad) / (max - min + 2*pad)
+  ]);
+  const ns = 'http://www.w3.org/2000/svg';
+  function element(name, attrs, label) {
+    const node = document.createElementNS(ns, name);
+    for (const [key,value] of Object.entries(attrs)) node.setAttribute(key,String(value));
+    if (label) node.textContent = label;
+    return node;
+  }
+  const svg = element('svg', { viewBox:'0 0 600 185', role:'img', 'aria-label':symbol + ' daily closing prices' });
+  for (const [y,price] of [[24,max+pad],[90,(max+min)/2],[156,min-pad]]) {
+    svg.append(element('line',{x1:72,x2:586,y1:y,y2:y,stroke:'var(--line)'}));
+    svg.append(element('text',{x:66,y:y+4,'text-anchor':'end',fill:'var(--muted)','font-size':11},money(price)));
+  }
+  svg.append(element('polyline',{points:historyCoordinates.map(pair=>pair.join(',')).join(' '),fill:'none',stroke:'var(--blue)','stroke-width':2.5}));
+  svg.append(element('text',{x:72,y:175,fill:'var(--muted)','font-size':11},first.date));
+  if (span) svg.append(element('text',{x:586,y:175,'text-anchor':'end',fill:'var(--muted)','font-size':11},last.date));
+  historyMarker = element('circle',{r:5,fill:'var(--blue)',stroke:'var(--bg)','stroke-width':2});
+  svg.append(historyMarker);
+  $('historyChart').replaceChildren(svg);
+  $('historyStatus').textContent = symbol + ' · ' + (demo ? 'Synthetic daily prices' : 'Daily closes in USD') +
+    ' · ' + pct(last.close / first.close - 1) + ' over ' + visibleBars.length + ' sessions';
+  $('historyInspect').hidden = false;
+  $('historyPoint').max = visibleBars.length - 1;
+  $('historyPoint').value = visibleBars.length - 1;
+  inspectPrice();
+}
+$('historyPoint').addEventListener('input',inspectPrice);
+$('historyRange').addEventListener('change',showPriceHistory);
+$('historyForm').addEventListener('submit',async event=>{
+  event.preventDefault();
+  if ($('historyLoad').disabled) return;
+  const symbol = $('historySymbol').value.trim().toUpperCase();
+  $('historyLoad').disabled = true;
+  stockHistory = null;
+  $('historyInspect').hidden = true;
+  $('historyChart').replaceChildren();
+  $('historyStatus').textContent = 'Loading ' + symbol + '…';
+  try {
+    const response = await fetch('/api/history?' + new URLSearchParams({symbol}));
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || 'Could not load price history.');
+    stockHistory = result;
+    showPriceHistory();
+  } catch(error) { $('historyStatus').textContent = error.message; }
+  finally { $('historyLoad').disabled = false; }
+});
 async function render() {
   const response = await fetch('/api/state');
   if (!response.ok) throw Error('Dashboard server is unavailable.');

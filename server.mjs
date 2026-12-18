@@ -54,6 +54,53 @@ function marketRows(values, cutoff) {
   return [...rows.values()].sort((a, b) => a.date.localeCompare(b.date));
 }
 
+async function fetchDaily(symbols, outputsize) {
+  if (!key) throw new Error('Set TWELVE_DATA_API_KEY or use demo mode.');
+  const query = new URLSearchParams({ symbol: symbols, interval: '1day', outputsize: String(outputsize), country: 'United States', adjust: 'splits', apikey: key });
+  let response;
+  try { response = await fetch('https://api.twelvedata.com/time_series?' + query, { signal: AbortSignal.timeout(15000) }); }
+  catch { throw new Error('Market-data request timed out or could not connect. Check your network.'); }
+  if (!response.ok) throw new Error('Market-data provider returned HTTP ' + response.status + '. Check your key and quota.');
+  try { return await response.json(); }
+  catch { throw new Error('The market-data provider returned an unreadable response.'); }
+}
+
+const historyCache = new Map();
+async function priceHistory(symbol) {
+  const cached = historyCache.get(symbol);
+  if (cached && Date.now() - cached.time < 15 * 60000) return cached.result;
+  if (historyCache.size >= 32) historyCache.delete(historyCache.keys().next().value);
+  const result = (async () => {
+    const data = demo ? null : await fetchDaily(symbol, 600);
+    const cutoff = ny.format(new Date());
+    let bars;
+    if (demo) {
+      const cursor = new Date(cutoff + 'T00:00:00Z');
+      const seed = [...symbol].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 0) % 61;
+      bars = [];
+      while (bars.length < 600) {
+        cursor.setUTCDate(cursor.getUTCDate() - 1);
+        const i = bars.length;
+        if (cursor.getUTCDay() % 6) bars.push({ date: cursor.toISOString().slice(0, 10), close: 170 + seed - i * .16 + 8 * Math.sin(i / 18 + seed) });
+      }
+      bars.reverse();
+    } else {
+      if (!Array.isArray(data?.values)) throw new Error('No price history for ' + symbol + '. Check the ticker and your data plan or quota.');
+      if (data.meta?.currency && data.meta.currency !== 'USD') throw new Error('Choose a U.S. symbol quoted in USD.');
+      bars = marketRows(data.values, cutoff).map(({ date, close }) => ({ date, close }));
+      if (!bars.length) throw new Error('No completed daily bars available for ' + symbol + '.');
+    }
+    return { symbol, demo, bars };
+  })();
+  const entry = { time: Date.now(), result };
+  historyCache.set(symbol, entry);
+  try { return await result; }
+  catch (error) {
+    if (historyCache.get(symbol) === entry) historyCache.delete(symbol);
+    throw error;
+  }
+}
+
 async function getMarket() {
   if (demo) {
     const dates = [];
@@ -67,13 +114,7 @@ async function getMarket() {
       return { date, close, open: close * 0.998 };
     })]));
   }
-  if (!key) throw new Error('Set TWELVE_DATA_API_KEY and restart, or launch with PAPER_DEMO=1.');
-  const query = new URLSearchParams({ symbol: tickers.join(','), interval: '1day', outputsize: '90', country: 'United States', adjust: 'splits', apikey: key });
-  let response;
-  try { response = await fetch('https://api.twelvedata.com/time_series?' + query, { signal: AbortSignal.timeout(15000) }); }
-  catch { throw new Error('Market-data request timed out or could not connect. Check your network.'); }
-  if (!response.ok) throw new Error('Market-data provider returned HTTP ' + response.status + '. Check your key and quota.');
-  const data = await response.json();
+  const data = await fetchDaily(tickers.join(','), 90);
   return Object.fromEntries(tickers.map(symbol => {
     if (!Array.isArray(data[symbol]?.values)) throw new Error('No usable bars for ' + symbol + '. Check market-data access and quota.');
     return [symbol, marketRows(data[symbol].values, ny.format(new Date()))];
@@ -210,9 +251,29 @@ const server = http.createServer(async (req, res) => {
   if (!hosted && !localHosts.includes(req.headers.host)) return send(res, 403, { error: 'Open the dashboard on localhost.' });
   try {
     if (req.method === 'GET' && req.url === '/') return send(res, 200, readFileSync(new URL('./index.html', import.meta.url)), 'text/html; charset=utf-8');
+    if (req.method === 'GET' && req.url === '/downloads/Market_Lab.apk') {
+      let apk;
+      try {
+        apk = readFileSync(new URL('./Market_Lab.apk', import.meta.url));
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        return send(res, 404, { error: 'The Android installer is missing from this deployment.' });
+      }
+      res.setHeader('Content-Disposition', 'attachment; filename="Market_Lab.apk"');
+      res.setHeader('Content-Length', apk.length);
+      return send(res, 200, apk, 'application/vnd.android.package-archive');
+    }
     if (req.method === 'GET' && req.url === '/api/state') {
       const equity = accountValue(state);
       return send(res, 200, { ...state, equity, portfolioReturn: equity / (state.units ?? startingCash) - 1, busy, demo, configured: Boolean(key), nextCheck, startingCash });
+    }
+    if (req.method === 'GET' && req.url.startsWith('/api/history?')) {
+      const symbol = new URL(req.url, 'http://localhost').searchParams.get('symbol')?.trim().toUpperCase();
+      if (!symbol || !/^[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,4})?$/.test(symbol)) {
+        return send(res, 400, { error: 'Enter one U.S. ticker, such as AAPL or SPY.' });
+      }
+      try { return send(res, 200, await priceHistory(symbol)); }
+      catch (error) { return send(res, 502, { error: error.message }); }
     }
     if (req.method === 'POST') {
       const origins = hosted ? [hostedUrl.origin] : localHosts.map(host => 'http://' + host);
