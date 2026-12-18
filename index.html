@@ -2,13 +2,53 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Market Lab · Paper Trading</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#f2f4f0;color:#172820;font:15px system-ui,sans-serif}header{background:#122920;color:#effaf1;padding:34px max(5vw,20px)}header h1{font-size:40px;letter-spacing:-.06em;margin:0}header p{color:#c2d9cb;margin:8px 0 0}main{max-width:1250px;margin:auto;padding:24px}h2{margin:0 0 16px;font-size:20px}small,#status{color:#455750}#status{min-height:22px}#message{color:#8d311e}.grid{display:grid;grid-template-columns:minmax(250px,310px) minmax(0,1fr);gap:18px}.panel,.metric{background:#fff;border:1px solid #dde5df;border-radius:14px;padding:19px}.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:15px 0}.metric strong{display:block;font-size:24px;margin-top:7px}.stack{display:grid;gap:15px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}label{display:block;font-weight:600}label small{font-weight:400}select,input[type=number]{display:block;width:100%;margin:5px 0 12px;padding:8px;border:1px solid #aebdb4;border-radius:6px;font:inherit;background:white}.check{margin:10px 0}button{border:0;border-radius:7px;padding:10px 13px;background:#176844;color:white;font:inherit;font-weight:650;cursor:pointer}button:disabled{opacity:.55;cursor:wait}.secondary{background:#e2eee6;color:#214835}form p{font-size:13px;color:#455750}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap}td,th{padding:10px;border-bottom:1px solid #e5ebe6}td:first-child,th:first-child{text-align:left}th{font-size:12px;color:#455750}svg{display:block;width:100%;height:auto}#chartNote{margin-bottom:0}.legend{color:#176844}.benchmark{color:#536ab1}@media(max-width:760px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:1fr 1fr}}
+:root{color-scheme:dark;--bg:#080b11;--panel:#101722;--line:#253548;--text:#edf4ff;--muted:#a8b9d0;--blue:#82b5ff;--action:#245fbd;--benchmark:#b7a7f5}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif}
+header{background:linear-gradient(120deg,#09101a,#112d52);border-bottom:1px solid var(--line);padding:34px max(5vw,20px)}
+header h1{font-size:40px;letter-spacing:-.05em;margin:0}
+header p{color:var(--muted);margin:8px 0 0}
+main{max-width:1250px;margin:auto;padding:24px}
+h2{margin:0 0 16px;font-size:20px}
+small,#status,form p,.detail{color:var(--muted)}
+#status{min-height:22px}
+#message{color:#ffba91}
+.grid{display:grid;grid-template-columns:minmax(250px,310px) minmax(0,1fr);gap:18px}
+.panel,.metric{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:19px}
+.metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin:15px 0}
+.metric strong{display:block;font-size:clamp(18px,2.2vw,24px);margin-top:7px;overflow-wrap:anywhere}
+.stack,aside{display:grid;align-content:start;gap:15px}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+label{display:block;font-weight:600}
+select,input[type=number]{display:block;width:100%;margin:5px 0 12px;padding:8px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--bg);color:inherit}
+input{accent-color:var(--blue)}
+.check{margin:10px 0}
+button{border:1px solid transparent;border-radius:7px;padding:10px 13px;background:var(--action);color:white;font:inherit;font-weight:650;cursor:pointer}
+button:hover:not(:disabled){filter:brightness(1.2)}
+button:disabled{opacity:.55;cursor:default}
+:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.secondary{background:#16273f;color:#d8e8ff;border-color:#31517a}
+form p{font-size:13px}
+.scroll{overflow:auto}
+table{width:100%;border-collapse:collapse;text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+td,th{padding:10px;border-bottom:1px solid var(--line)}
+td:first-child,th:first-child{text-align:left}
+th{font-size:12px;color:var(--muted)}
+svg{display:block;width:100%;height:auto}
+#chartNote{margin-bottom:0}
+.legend{color:var(--blue)}
+.benchmark{color:var(--benchmark)}
+.section-header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.section-header h2{margin:0}
+@media(max-width:900px){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:760px){.grid{grid-template-columns:minmax(0,1fr)}.metrics{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:16px}}
 </style>
 <header><h1>Market Lab</h1><p id="mode">Paper trading · US equity ETFs</p></header>
 <main>
 <button class="secondary" id="refresh">Check market data</button>
 <p id="status" aria-live="polite"></p><p id="message" role="status"></p>
 <div class="metrics">
+<div class="metric" title="Largest peak-to-trough decline measured at completed session closes">Max drawdown<strong id="drawdown">-</strong></div>
 <div class="metric">Portfolio value<strong id="equity">—</strong></div><div class="metric">Cash<strong id="cash">—</strong></div>
 <div class="metric">Portfolio return<strong id="return">—</strong></div><div class="metric">SPY price return<strong id="spy">—</strong></div>
 </div>
@@ -42,9 +82,11 @@
 </aside>
 <div class="stack">
 <section class="panel"><h2>Performance</h2><div id="chart"></div><p id="chartNote"><small>Waiting for price history.</small></p></section>
+<section class="panel"><h2>Queued rebalance</h2><p class="detail" id="queueNote"></p>
+<div class="scroll"><table><thead><tr><th>Asset</th><th>Current weight</th><th>Target weight</th><th>Change</th></tr></thead><tbody id="queue"></tbody></table></div></section>
 <section class="panel"><h2>Market research</h2><p id="research"></p><div class="scroll"><table><thead><tr><th>ETF</th><th>Close</th><th>Momentum</th><th>vs. 50-day avg.</th><th>Target weight</th></tr></thead><tbody id="signals"></tbody></table></div></section>
 <section class="panel"><h2>Positions</h2><div class="scroll"><table><thead><tr><th>ETF</th><th>Shares</th><th>Market value</th></tr></thead><tbody id="positions"></tbody></table></div></section>
-<section class="panel"><h2>Recent simulated fills</h2><div class="scroll"><table><thead><tr><th>Session</th><th>ETF</th><th>Shares</th><th>Fill price</th><th>Cost</th></tr></thead><tbody id="trades"></tbody></table></div></section>
+<section class="panel"><div class="section-header"><h2>Recent simulated fills</h2><button class="secondary" id="export" disabled>Export all fills (CSV)</button></div><div class="scroll"><table><thead><tr><th>Session</th><th>ETF</th><th>Shares</th><th>Fill price</th><th>Cost</th></tr></thead><tbody id="trades"></tbody></table></div></section>
 </div></div></main>
 <script>
 const $ = id => document.getElementById(id);
@@ -53,6 +95,57 @@ const money = x => Number(x).toLocaleString('en-US', { style:'currency',currency
 const pct = x => (100*x).toFixed(2) + '%';
 let loaded = false;
 let sending = false;
+let tradeHistory = [];
+function nav(mark, startingCash) {
+  return mark.nav ?? mark.equity / startingCash;
+}
+function maxDrawdown(history, startingCash) {
+  let peak = 1;
+  let worst = 0;
+  for (const mark of history) {
+    const value = nav(mark, startingCash);
+    peak = Math.max(peak, value);
+    worst = Math.max(worst, 1 - value / peak);
+  }
+  return worst;
+}
+function renderQueue(state) {
+  const pending = state.pending;
+  $('queueNote').textContent = pending
+    ? 'Signal from ' + pending.date + '. Simulated fills use the next available session open. Actual weights can differ due to opening prices, whole shares, and costs.'
+    : state.settings.enabled ? 'Waiting for a new completed session.' : 'Simulated trading is paused.';
+  const allocations = [];
+  if (pending) {
+    let targetCash = 1;
+    for (const { symbol, close } of state.research.scores) {
+      const current = (state.holdings[symbol] || 0) * close / state.equity;
+      const target = pending.target[symbol] || 0;
+      targetCash -= target;
+      if (current || target) allocations.push([symbol, current, target]);
+    }
+    allocations.push(['Cash', state.cash / state.equity, Math.max(0, targetCash)]);
+  }
+  rows('queue', allocations.map(([name, current, target]) => {
+    const change = Number(((target - current) * 100).toFixed(2));
+    return [name, pct(current), pct(target), (change > 0 ? '+' : '') + change.toFixed(2) + ' pp'];
+  }), 4, 'No rebalance queued.');
+}
+function fillsCsv(trades) {
+  const lines = ['session,etf,side,shares,fill_price_usd,cost_usd'];
+  for (const { date, symbol, shares, price, cost } of trades) {
+    lines.push([date, symbol, shares > 0 ? 'BUY' : 'SELL', Math.abs(shares), price, cost].join(','));
+  }
+  return lines.join('\r\n') + '\r\n';
+}
+$('export').onclick = () => {
+  if (!tradeHistory.length) return;
+  const url = URL.createObjectURL(new Blob([fillsCsv(tradeHistory)], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'market-lab-fills.csv';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 function rows(id, values, columns, empty) {
   const body = $(id);
   body.replaceChildren();
@@ -62,11 +155,11 @@ function rows(id, values, columns, empty) {
     if (!values.length) tr.cells[0].colSpan = columns;
   }
 }
-function plot(h) {
+function plot(h, startingCash) {
   $('chart').replaceChildren();
   $('chartNote').textContent = 'The chart appears after two completed sessions.';
   if (h.length < 2) return;
-  const value = x => x.nav ?? x.equity / 10000;
+  const value = x => nav(x, startingCash);
   const e = h.map(x => value(x)/value(h[0])), b = h.map(x => x.spy/h[0].spy);
   const lo = Math.min(...e,...b) - .001, hi = Math.max(...e,...b) + .001;
   const ns = 'http://www.w3.org/2000/svg';
@@ -74,7 +167,7 @@ function plot(h) {
   svg.setAttribute('viewBox','0 0 600 170');
   svg.setAttribute('role','img');
   svg.setAttribute('aria-label','Portfolio value and SPY price performance rebased to the first session');
-  for (const [series,color] of [[e,'#176844'],[b,'#536ab1']]) {
+  for (const [series,color] of [[e,'#82b5ff'],[b,'#b7a7f5']]) {
     const line = document.createElementNS(ns,'polyline');
     line.setAttribute('points',series.map((v,i) => [10 + i*580/(series.length-1), 155 - 140*(v-lo)/(hi-lo)].join(',')).join(' '));
     line.setAttribute('fill','none');
@@ -100,6 +193,7 @@ async function render() {
   $('status').textContent = s.busy ? 'Checking prices…' : !s.configured && !s.demo ? 'Market-data key required. See the setup guide.' : 'Last check ' + (s.lastCheck ? new Date(s.lastCheck).toLocaleString() : 'pending') + ' · Next automatic check ' + new Date(s.nextCheck).toLocaleString();
   if (!sending) $('message').textContent = s.error || '';
   const last = s.history.at(-1);
+  $('drawdown').textContent = last ? pct(maxDrawdown(s.history, s.startingCash)) : '-';
   $('equity').textContent = money(s.equity);
   $('cash').textContent = money(s.cash);
   $('return').textContent = pct(s.portfolioReturn);
@@ -109,7 +203,10 @@ async function render() {
   rows('signals',r?.scores.map(x => [x.symbol,money(x.close),pct(x.momentum),pct(x.deviation),s.pending ? pct(s.pending.target[x.symbol] || 0) : '—']) || [],5,'No signals yet.');
   rows('positions',Object.entries(s.holdings).filter(([,q])=>q>0).map(([symbol,q])=>[symbol,q,money(q*r.scores.find(x=>x.symbol===symbol).close)]),3,'Cash only.');
   rows('trades',s.trades.slice(-20).reverse().map(x=>[x.date,x.symbol,x.shares,money(x.price),money(x.cost)]),5,'No fills yet.');
-  plot(s.history.slice(-250));
+  tradeHistory = s.trades;
+  $('export').disabled = !tradeHistory.length;
+  renderQueue(s);
+  plot(s.history.slice(-250), s.startingCash);
   setButtons(s.busy || sending);
 }
 function setButtons(disabled) {
